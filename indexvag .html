@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VAG Coder Lite</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#141619;--panel:#1d2024;--line:#2e3238;--ink:#f2f3f5;--dim:#9aa1aa;--red:#e2231a;--ok:#3fb68b;--warn:#f0b429;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding:env(safe-area-inset-top) 0 40px}
+main{max-width:760px;margin:auto;padding:0 16px}
+h1{font-size:34px;line-height:1.05;margin:20px 0 4px;font-weight:800}
+h2{font-size:19px;margin:0 0 10px}
+p{margin:6px 0}.dim{color:var(--dim);font-size:14px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin:14px 0}
+button{font:600 16px Inter,sans-serif;min-height:46px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:#2a2e34;color:var(--ink);cursor:pointer}
+button.main{background:var(--red);border-color:var(--red);color:#fff}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #fff;outline-offset:2px}
+input,select,textarea{font:16px 'IBM Plex Mono',monospace;background:#0f1113;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:46px;width:100%}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.row>*{flex:1 1 140px}
+.mono{font-family:'IBM Plex Mono',monospace}
+.pill{display:inline-block;padding:3px 10px;border-radius:99px;font-size:13px;font-weight:600;background:#2a2e34}
+.pill.on{background:var(--ok);color:#06140e}.pill.bad{background:var(--red)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>VAG Coder Lite</h1>
+<p class="dim">Long coding for VW / Audi UDS modules over a Bluetooth ELM327-type dongle. <span id="status" class="pill">Not connected</span></p>
+<div id="nobt" hidden style="background:var(--red);color:#fff;border-radius:12px;padding:12px;margin-top:12px">This browser has no Web Bluetooth. On iPhone open this page in <b>Bluefy</b>; on Android use <b>Chrome</b>.</div>
+
+<style>#verdict{margin-top:12px;padding:12px;border-radius:10px;background:#0f1113;display:none}#verdict.ok{display:block;border-left:5px solid var(--ok)}#verdict.bad{display:block;border-left:5px solid var(--red)}</style>
+<section>
+<h2>1. Connect and test the dongle</h2>
+<p class="dim">Plug in the KDIAG, ignition ON. Close the KDIAG app first so it doesn't hold the connection.</p>
+<div class="row"><button class="main" id="bConnect">Connect</button><button id="bProbe" disabled>Run ELM327 test</button></div>
+<div id="verdict"></div>
+</section>
+
+<section>
+<h2>2. Pick a module</h2>
+<select id="mod"></select>
+<div class="row" id="customRow" hidden><input id="cReq" placeholder="Request ID e.g. 714" maxlength="3"><input id="cResp" placeholder="Response ID e.g. 77E" maxlength="3"></div>
+<div class="row"><button class="main" id="bRead" disabled>Read coding</button></div>
+<div id="info" class="mono dim" style="margin-top:10px"></div>
+</section>
+
+<style>
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;margin-top:10px}
+#grid button{font:500 15px 'IBM Plex Mono',monospace;padding:4px;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#grid small{font:11px Inter;color:var(--dim)}
+#grid button.chg{border-color:var(--warn);color:var(--warn)}
+#grid button.sel{background:#fff;color:#111}
+#bits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:10px}
+#bits label{display:flex;gap:8px;align-items:center;background:#0f1113;border:1px solid var(--line);border-radius:10px;padding:10px;min-height:46px;font-size:14px}
+#bits input{width:22px;min-height:22px;height:22px}
+</style>
+<section id="edit" hidden>
+<h2>3. Edit long coding</h2>
+<p class="dim">Tap a byte, then switch bits. Changed bytes turn yellow. Look up what each bit does for your module before changing it.</p>
+<div id="grid"></div>
+<div id="bitBox" hidden><p class="mono" id="bitTitle" style="margin-top:12px"></p><div id="bits"></div></div>
+<p class="dim" style="margin-top:14px">Or paste the full coding hex:</p>
+<textarea id="hex" rows="3" spellcheck="false"></textarea>
+<div class="row"><button id="bApplyHex">Use pasted hex</button><button id="bUndo">Undo all changes</button><button id="bCopy">Copy coding</button></div>
+<div class="row"><button class="main" id="bWrite">Write coding to module</button></div>
+</section>
+
+<section>
+<h2>Backups</h2>
+<p class="dim">Saved in this browser every time you read a module. Copy them somewhere safe too.</p>
+<div id="backups" class="dim">None yet.</div>
+</section>
+
+<style>#log{background:#0b0c0e;border-radius:10px;padding:10px;height:220px;overflow:auto;font:13px/1.45 'IBM Plex Mono',monospace;margin-top:10px}#log .tx{color:#7fb7ff}#log .rx{color:#cfd3d8}#log .er{color:#ff6b63}#log .ok{color:var(--ok)}</style>
+<section>
+<h2>Terminal</h2>
+<div class="row"><input id="raw" placeholder="AT or UDS command, e.g. ATRV or 22F187"><button id="bRaw" disabled style="flex:0 0 90px">Send</button></div>
+<div id="log"></div>
+<div class="row"><button id="bCopyLog">Copy log</button><button id="bClear">Clear</button></div>
+</section>
+
+<p class="dim">Use at your own risk. Keep a battery charger connected while writing, don't touch the ignition while writing, and keep a backup of the original coding. Coding only, with no adaptations or security login. Modules on older KWP/TP2.0 protocols won't respond.</p>
+</main>
+
+<style>#dlg{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;padding:16px;z-index:9}#dlg.show{display:flex}#dlg>div{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;max-width:440px;width:100%}</style>
+<div id="dlg"><div><h2 id="dTitle"></h2><div id="dBody" class="mono" style="font-size:14px;overflow-wrap:anywhere"></div><input id="dInput" placeholder='Type WRITE to confirm' style="margin-top:12px"><div class="row"><button id="dNo">Cancel</button><button class="main" id="dYes">Write</button></div></div></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const MODS=[
+ ['01 Engine','7E0','7E8'],['02 Transmission','7E1','7E9'],['03 ABS / Brakes','713','77D'],
+ ['08 Climate (HVAC)','746','7B0'],['09 Central electronics','70E','778'],['15 Airbag','715','77F'],
+ ['16 Steering column','70C','776'],['17 Instruments','714','77E'],['19 Gateway','710','77A'],
+ ['44 Steering assist','712','77C'],['5F Infotainment','773','7DD'],['Custom IDs…','','']];
+const NRC={'10':'general reject','11':'service not supported','12':'sub-function not supported','13':'wrong message length','22':'conditions not correct (engine running? speed?)','31':'value out of range / coding not accepted','33':'security access denied (module needs a login)','35':'invalid key','72':'general programming failure','7E':'not supported in this session','7F':'service not supported in this session'};
+const SVC=[0xfff0,0xffe0,0x18f0,0xffb0,0xae30,'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+const enc=new TextEncoder(),dec=new TextDecoder();
+let dev,tx,rx,buf='',waiter=null,queue=Promise.resolve(),cur=null,orig=[],bytes=[],sel=-1,elmOk=false;
+
+const log=(t,c='')=>{const d=document.createElement('div');d.className=c;d.textContent=t;$('log').append(d);$('log').scrollTop=1e9};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const toHex=a=>a.map(b=>b.toString(16).toUpperCase().padStart(2,'0')).join('');
+const fromHex=h=>(h.replace(/[^0-9a-f]/gi,'').match(/../g)||[]).map(x=>parseInt(x,16));
+const ascii=h=>fromHex(h).map(b=>b>31&&b<127?String.fromCharCode(b):'').join('').trim();
+const status=(t,c)=>{$('status').textContent=t;$('status').className='pill '+(c||'')};
+
+if(!navigator.bluetooth){$('nobt').hidden=false;$('bConnect').disabled=true}
+$('mod').innerHTML=MODS.map((m,i)=>`<option value="${i}">${m[0]}${m[1]?` (${m[1]}/${m[2]})`:''}</option>`).join('');
+$('mod').onchange=()=>{$('customRow').hidden=+$('mod').value!==MODS.length-1};
+
+function onData(e){
+ const v=new Uint8Array(e.target.value.buffer);
+ if(v.some(b=>b>127||(b<32&&b!==10&&b!==13))) log('raw bytes: '+toHex([...v]),'er');
+ buf+=dec.decode(v);
+ const i=buf.indexOf('>');
+ if(i>=0&&waiter){const s=buf.slice(0,i);buf=buf.slice(i+1);waiter(s)}
+}
+function send(cmd,ms=5000){
+ const p=queue.then(()=>new Promise(async res=>{
+  buf='';const t=setTimeout(()=>{waiter=null;res('TIMEOUT')},ms);
+  waiter=s=>{clearTimeout(t);waiter=null;res(s)};
+  log('> '+cmd,'tx');
+  const d=enc.encode(cmd+'\r');
+  try{for(let i=0;i<d.length;i+=20){const c=d.slice(i,i+20);tx.properties.writeWithoutResponse?await tx.writeValueWithoutResponse(c):await tx.writeValueWithResponse(c)}}
+  catch(e){clearTimeout(t);waiter=null;res('ERROR '+e.message)}
+ }));
+ queue=p.catch(()=>{});
+ return p.then(r=>{
+  const L=r.replace(/\r/g,'\n').split('\n').map(s=>s.trim()).filter(s=>s&&s!==cmd&&!/^SEARCHING/.test(s));
+  log(L.join(' | ')||'(no reply)','rx');return L});
+}
+
+$('bConnect').onclick=async()=>{
+ try{
+  status('Choosing…');
+  dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SVC});
+  dev.addEventListener('gattserverdisconnected',()=>{status('Disconnected','bad');setBtns(false);log('Disconnected','er')});
+  status('Connecting…');
+  const g=await dev.gatt.connect();
+  tx=rx=null;
+  for(const s of await g.getPrimaryServices()){
+   let w=null,n=null;
+   for(const c of await s.getCharacteristics()){
+    if(!n&&(c.properties.notify||c.properties.indicate))n=c;
+    if(!w&&(c.properties.write||c.properties.writeWithoutResponse))w=c;
+   }
+   if(w&&n){tx=w;rx=n;log('Using service '+s.uuid,'ok');break}
+  }
+  if(!tx)throw new Error('No serial-style service found on '+(dev.name||'device'));
+  await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',onData);
+  status('Connected: '+(dev.name||'dongle'),'on');setBtns(true);$('bRead').disabled=true;
+  log('Connected to '+(dev.name||'device'),'ok');
+ }catch(e){status('Not connected','bad');log(e.message,'er')}
+};
+function setBtns(on){['bProbe','bRaw','bRead'].forEach(id=>$(id).disabled=!on)}
+
+$('bProbe').onclick=async()=>{
+ const z=await send('ATZ',7000),i=await send('ATI'),v=await send('ATRV');
+ const all=[...z,...i].join(' ');
+ elmOk=/ELM|STN|OBD|V\d\.\d/i.test(all);
+ const vd=$('verdict');
+ if(elmOk){
+  vd.className='ok';vd.innerHTML=`<b>Good news: it talks ELM327.</b><br><span class="mono">${esc(all)}</span><br>Battery: <span class="mono">${esc(v.join(' '))}</span>`;
+  for(const c of['ATE0','ATL0','ATS0','ATH0','ATSP6','ATCAF1','ATAL','ATAT0','ATSTFF'])await send(c);
+  $('bRead').disabled=false;
+ }else{
+  vd.className='bad';vd.innerHTML=`<b>No ELM327 reply.</b> This dongle seems to use KONNWEI's own protocol, so this app can't code through it.<br><span class="mono">${esc(all||'nothing received')}</span>`;
+ }
+};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+
+function parse(L){
+ const bad=L.find(l=>/NO DATA|ERROR|UNABLE|STOPPED|BUFFER|TIMEOUT|^\?$/.test(l));
+ if(bad)throw new Error(bad==='NO DATA'?'No answer from module (not fitted, wrong ID, or not UDS)':bad);
+ const msgs=[];let len=0;
+ for(let l of L){
+  l=l.replace(/\s/g,'');let m;
+  if(/^[0-9A-F]{3}$/.test(l)){len=parseInt(l,16);msgs.push('');continue}
+  if((m=l.match(/^([0-9A-F]):([0-9A-F]+)$/))){msgs[msgs.length-1]=(msgs[msgs.length-1]+m[2]).slice(0,len*2);continue}
+  if(/^[0-9A-F]+$/.test(l))msgs.push(l);
+ }
+ return msgs.filter(x=>x&&!/^7F..78/.test(x));
+}
+function check(r){
+ if(!r)throw new Error('Empty response');
+ if(r.startsWith('7F'))throw new Error('Module refused: '+(NRC[r.slice(4,6)]||'code '+r.slice(4,6)));
+ return r;
+}
+const req=async(h,ms)=>check(parse(await send(h,ms)).at(-1));
+
+async function pick(){
+ const i=+$('mod').value;let [name,rq,rs]=MODS[i];
+ if(i===MODS.length-1){rq=$('cReq').value.toUpperCase();rs=$('cResp').value.toUpperCase();name='Custom';
+  if(!/^[0-7][0-9A-F]{2}$/.test(rq)||!/^[0-7][0-9A-F]{2}$/.test(rs))throw new Error('Enter 3-digit hex IDs')}
+ for(const c of['ATSH'+rq,'ATCRA'+rs,'ATFCSH'+rq,'ATFCSD300000','ATFCSM1'])await send(c);
+ return {name,rq,rs};
+}
+
+$('bRead').onclick=async()=>{
+ $('bRead').disabled=true;$('info').textContent='Reading…';
+ try{
+  const m=await pick();
+  await req('1003');
+  let pn='',sys='';
+  try{pn=ascii((await req('22F187')).slice(6))}catch(e){}
+  try{sys=ascii((await req('22F197')).slice(6))}catch(e){}
+  const r=await req('220600');
+  if(!r.startsWith('620600'))throw new Error('Unexpected reply '+r);
+  orig=fromHex(r.slice(6));bytes=[...orig];sel=-1;
+  cur={...m,pn,sys};
+  $('info').innerHTML=`${esc(m.name)}<br>Part: ${esc(pn||'?')} &nbsp; ${esc(sys)}<br>Coding: ${orig.length} bytes`;
+  saveBackup();render();$('edit').hidden=false;log('Coding read OK','ok');
+ }catch(e){$('info').textContent=e.message;log(e.message,'er')}
+ $('bRead').disabled=false;
+};
+
+function render(){
+ $('grid').innerHTML=bytes.map((b,i)=>`<button data-i="${i}" class="${b!==orig[i]?'chg':''} ${i===sel?'sel':''}"><small>Byte ${i}</small>${toHex([b])}</button>`).join('');
+ $('hex').value=toHex(bytes);
+ $('bitBox').hidden=sel<0;
+ if(sel>=0){
+  $('bitTitle').textContent=`Byte ${sel}: ${toHex([bytes[sel]])} (was ${toHex([orig[sel]])})`;
+  $('bits').innerHTML=[0,1,2,3,4,5,6,7].map(k=>`<label><input type="checkbox" data-k="${k}" ${bytes[sel]>>k&1?'checked':''}>Bit ${k}${(orig[sel]>>k&1)!==(bytes[sel]>>k&1)?' *':''}</label>`).join('');
+ }
+}
+$('grid').onclick=e=>{const b=e.target.closest('button');if(b){sel=+b.dataset.i;render()}};
+$('bits').onchange=e=>{const k=+e.target.dataset.k;bytes[sel]^=1<<k;render()};
+$('bApplyHex').onclick=()=>{const n=fromHex($('hex').value);if(n.length!==orig.length){log(`Pasted coding must be ${orig.length} bytes (got ${n.length})`,'er');return}bytes=n;render()};
+$('bUndo').onclick=()=>{bytes=[...orig];render()};
+const copy=(t,btn)=>navigator.clipboard.writeText(t).then(()=>{const o=btn.textContent;btn.textContent='Copied';setTimeout(()=>btn.textContent=o,1200)}).catch(()=>log('Copy blocked, select and copy by hand','er'));
+$('bCopy').onclick=e=>copy(toHex(bytes),e.target);
+
+function getB(){try{return JSON.parse(localStorage.getItem('vagcoder-backups')||'[]')}catch(e){return[]}}
+function saveBackup(){
+ const list=getB();const hex=toHex(orig);
+ if(!list.some(x=>x.pn===cur.pn&&x.rq===cur.rq&&x.hex===hex))list.unshift({name:cur.name,rq:cur.rq,pn:cur.pn,hex,at:new Date().toLocaleString()});
+ try{localStorage.setItem('vagcoder-backups',JSON.stringify(list.slice(0,50)))}catch(e){}
+ showB();
+}
+function showB(){
+ const l=getB();
+ $('backups').innerHTML=l.length?l.map((b,i)=>`<div style="padding:10px 0;border-top:1px solid var(--line)"><b style="color:var(--ink)">${esc(b.name)}</b> · ${esc(b.pn||'')} · ${esc(b.at)}<div class="mono" style="overflow-wrap:anywhere;color:var(--ink)">${esc(b.hex)}</div><div class="row"><button data-c="${i}">Copy</button><button data-r="${i}">Load into editor</button></div></div>`).join(''):'None yet.';
+}
+$('backups').onclick=e=>{
+ const l=getB(),c=e.target.dataset.c,r=e.target.dataset.r;
+ if(c!==undefined)copy(l[c].hex,e.target);
+ if(r!==undefined){if(!cur||cur.rq!==l[r].rq){log('Read that same module first, then load its backup','er');return}const n=fromHex(l[r].hex);if(n.length!==orig.length){log('Backup length differs from module coding','er');return}bytes=n;render();scrollTo(0,$('edit').offsetTop)}
+};
+showB();
+
+function ask(title,body){return new Promise(res=>{$('dTitle').textContent=title;$('dBody').innerHTML=body;$('dInput').value='';$('dlg').className='show';
+ $('dNo').onclick=()=>{$('dlg').className='';res(false)};
+ $('dYes').onclick=()=>{if($('dInput').value.trim().toUpperCase()!=='WRITE'){$('dInput').focus();return}$('dlg').className='';res(true)}})}
+
+async function writeMulti(data){
+ const d=fromHex(data),n=d.length;
+ await send('ATCAF0');
+ try{
+  const ff=toHex([0x10|(n>>8),n&255,...d.slice(0,6)]);
+  const fcL=(await send(ff,3000)).map(s=>s.replace(/\s/g,''));
+  let fc=fcL.find(l=>/^3[0-2]/.test(l));
+  if(!fc)throw new Error('Module sent no flow control: '+fcL.join(' '));
+  if(fc[1]!=='0')throw new Error('Module asked to wait/abort (flow control '+fc.slice(0,2)+')');
+  let bs=parseInt(fc.slice(2,4),16),st=parseInt(fc.slice(4,6),16);
+  const rest=d.slice(6),cfs=[];
+  for(let i=0,s=1;i<rest.length;i+=7,s++){const c=rest.slice(i,i+7);while(c.length<7)c.push(0xAA);cfs.push(toHex([0x20|(s&15),...c]))}
+  let r0=false,inB=0,final=[];
+  for(let k=0;k<cfs.length;k++){
+   const last=k===cfs.length-1;inB++;
+   const needFC=bs>0&&inB===bs&&!last,want=last||needFC;
+   if(want&&r0){await send('ATR1');r0=false}
+   if(!want&&!r0){await send('ATR0');r0=true}
+   const L=await send(cfs[k],want?9000:3000);
+   if(needFC){fc=L.map(s=>s.replace(/\s/g,'')).find(l=>/^30/.test(l));if(!fc)throw new Error('Lost flow control mid-write');bs=parseInt(fc.slice(2,4),16);st=parseInt(fc.slice(4,6),16);inB=0}
+   if(last)final=L;
+   if(st&&st<128)await sleep(st);
+  }
+  const msgs=final.map(s=>s.replace(/\s/g,'')).filter(l=>/^0[1-7][0-9A-F]+$/.test(l)).map(l=>l.slice(2,2+parseInt(l[1],16)*2)).filter(x=>!/^7F..78/.test(x));
+  if(final.some(l=>/NO DATA/.test(l))&&!msgs.length)throw new Error('No confirmation from module. Re-read to check');
+  return check(msgs.at(-1));
+ }finally{await send('ATR1');await send('ATCAF1')}
+}
+
+$('bWrite').onclick=async()=>{
+ if(!cur)return;
+ const diff=bytes.map((b,i)=>b!==orig[i]?`Byte ${i}: ${toHex([orig[i]])} → ${toHex([b])}`:'').filter(Boolean);
+ if(!diff.length){log('Nothing changed','er');return}
+ const vL=await send('ATRV');const volts=parseFloat(vL.join('').replace(/[^\d.]/g,''));
+ if(!(volts>=12.0)){log(`Battery reads ${vL.join(' ')}. Need at least 12.0 V. Connect a charger.`,'er');return}
+ const ok=await ask('Write to '+cur.name+'?',`${diff.map(esc).join('<br>')}<br><br>Battery ${esc(vL.join(' '))}. Original is backed up.`);
+ if(!ok)return;
+ $('bWrite').disabled=true;
+ try{
+  await pick();
+  await req('1003');
+  const data='2E0600'+toHex(bytes);
+  const r=data.length/2<=7?await req(data,9000):await writeMulti(data);
+  if(!r.startsWith('6E'))throw new Error('Unexpected reply '+r);
+  log('Module accepted the coding. Verifying…','ok');
+  await req('1003');
+  const back=(await req('220600')).slice(6);
+  if(back===toHex(bytes)){orig=[...bytes];render();log('Verified: new coding is stored. Turn ignition off for 10 s, then on.','ok')}
+  else log('Read-back differs: '+back+'. Module may have rejected some bits.','er');
+ }catch(e){log('Write failed: '+e.message,'er')}
+ $('bWrite').disabled=false;
+};
+
+$('bRaw').onclick=async()=>{const c=$('raw').value.trim().toUpperCase();if(c){await send(c,8000);$('raw').value=''}};
+$('raw').onkeydown=e=>{if(e.key==='Enter'&&!$('bRaw').disabled)$('bRaw').click()};
+$('bCopyLog').onclick=e=>copy($('log').innerText,e.target);
+$('bClear').onclick=()=>$('log').innerHTML='';
+}
+</script>
+</body>
+</html>
